@@ -1,0 +1,120 @@
+version: "3.9"
+
+services:
+  # ── Infrastructure ────────────────────────────────────────────────────────
+
+  mongo:
+    image: mongo:7
+    container_name: mcp_mongo
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongo_data:/data/db
+    environment:
+      MONGO_INITDB_DATABASE: mcp_agents
+    healthcheck:
+      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: mcp_redis
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  # ── MCP Servers ───────────────────────────────────────────────────────────
+
+  mcp-search:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: mcp_search_server
+    command: uvicorn mcp_servers.search_server:app --host 0.0.0.0 --port 8100
+    ports:
+      - "8100:8100"
+    environment:
+      - PYTHONPATH=/app
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8100/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  mcp-code:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: mcp_code_server
+    command: uvicorn mcp_servers.code_server:app --host 0.0.0.0 --port 8101
+    ports:
+      - "8101:8101"
+    environment:
+      - PYTHONPATH=/app
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8101/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  mcp-data:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: mcp_data_server
+    command: uvicorn mcp_servers.data_server:app --host 0.0.0.0 --port 8102
+    ports:
+      - "8102:8102"
+    environment:
+      - PYTHONPATH=/app
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8102/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  # ── Main API ──────────────────────────────────────────────────────────────
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: mcp_api
+    command: uvicorn main:app --host 0.0.0.0 --port 8000 --workers 2
+    ports:
+      - "8000:8000"
+    environment:
+      - PYTHONPATH=/app
+      - MONGODB_URL=mongodb://mongo:27017
+      - REDIS_URL=redis://redis:6379
+      - MCP_SEARCH_SERVER_URL=http://mcp-search:8100
+      - MCP_CODE_SERVER_URL=http://mcp-code:8101
+      - MCP_DATA_SERVER_URL=http://mcp-data:8102
+      - MCP_FILESYSTEM_SERVER_URL=http://mcp-data:8102
+    env_file:
+      - .env
+    depends_on:
+      mongo:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      mcp-search:
+        condition: service_healthy
+      mcp-code:
+        condition: service_healthy
+      mcp-data:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 15s
+      timeout: 10s
+      retries: 3
+
+volumes:
+  mongo_data:
